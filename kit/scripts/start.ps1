@@ -6,19 +6,38 @@ $ErrorActionPreference = "Continue"
 $kit   = Split-Path -Parent $PSScriptRoot
 $putty = Join-Path $kit "putty"
 $exe   = Join-Path $putty "putty.exe"
-if (-not (Test-Path $exe)) { Write-Host "putty.exe not found in $putty" -ForegroundColor Red; Read-Host "Press Enter"; exit 1 }
+
+# Everything that goes wrong is written here AND shown on the screen, and the window waits for Enter, so the error can be read and copied.
+$log = Join-Path ([IO.Path]::GetTempPath()) "cgn-lab-start.log"
+function Log($m) { try { Add-Content -LiteralPath $log -Value ("{0}  {1}" -f (Get-Date -Format s), $m) } catch { } }
+function Fail($m) { Log "FAIL: $m"; Write-Host $m -ForegroundColor Red; Write-Host "Log: $log" -ForegroundColor Yellow; Read-Host "Press Enter to close"; exit 1 }
+Log "start; kit=$kit; user=$env:USERNAME; PS=$($PSVersionTable.PSVersion); mode=$($ExecutionContext.SessionState.LanguageMode)"
+if ($kit -match '[^A-Za-z0-9 _.\:\-]') { Log "the kit path has special characters (accents, symbols); it is handled, but C:\CGN-Lab is the simplest place" }
+if ($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage") { Log "warning: PowerShell is restricted by policy (ConstrainedLanguage); desktop shortcuts may not be created" }
+if (-not (Test-Path -LiteralPath $exe)) { Fail "putty.exe not found in $putty`nUnzip the whole kit first (do not run it from inside the ZIP) and make sure the antivirus did not remove putty.exe." }
 
 # Files downloaded from the Internet are blocked by Windows: clear the mark so that PuTTY starts without a prompt.
-Get-ChildItem -Path $kit -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath $kit -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
 
 # 1. Load the sessions into the registry of the current user (no administrator rights needed).
-$src = Get-Content (Join-Path $putty "sessions.reg") -Raw
-$tmp = Join-Path $env:TEMP "cgn-putty-sessions.reg"
-Set-Content -Path $tmp -Value $src -Encoding Unicode
-$imp = reg import $tmp 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Could not load the PuTTY sessions: $imp" -ForegroundColor Red
-    Read-Host "Press Enter to continue anyway"
+#    The .reg file is copied to a TEMP folder and imported with reg.exe; if the first folder fails (user names with spaces, accents,
+#    redirected profiles), the public folder, whose path does not depend on the user name, is tried.
+$src = Get-Content -LiteralPath (Join-Path $putty "sessions.reg") -Raw
+$loaded = $false
+foreach ($dir in @([IO.Path]::GetTempPath(), $env:PUBLIC, $env:ProgramData)) {
+    if (-not $dir -or $loaded) { continue }
+    try {
+        $tmp = Join-Path $dir "cgn-putty-sessions.reg"
+        Set-Content -LiteralPath $tmp -Value $src -Encoding Unicode
+        $p = Start-Process -FilePath "reg.exe" -ArgumentList @("import", ('"{0}"' -f $tmp)) -Wait -PassThru -WindowStyle Hidden
+        Log "reg import from $tmp -> exit $($p.ExitCode)"
+        if ($p.ExitCode -eq 0) { $loaded = $true }
+        Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
+    } catch { Log "reg import from $dir failed: $($_.Exception.Message)" }
+}
+if (-not $loaded) {
+    Write-Host "Could not load the PuTTY sessions. Details are in $log" -ForegroundColor Red
+    Read-Host "Press Enter to continue anyway (PuTTY will open without the saved sessions)"
 }
 
 # 2. The lab devices are rebuilt between days and get new SSH host keys: forget the old ones so that PuTTY
@@ -35,6 +54,7 @@ try {
     $ok = $c.ConnectAsync("198.18.128.3", 22).Wait(3000)
     $c.Close()
 } catch { $ok = $false }
+Log "collector 198.18.128.3:22 reachable: $ok"
 if (-not $ok) {
     Write-Host "The COLLECTOR (198.18.128.3:22) does not answer. Check that the VPN is connected and that the lab of the day is started and booted." -ForegroundColor Yellow
 }
@@ -56,8 +76,11 @@ try {
         $d.TargetPath = $_.FullName; $d.WorkingDirectory = $kit; $d.IconLocation = "$exe,0"; $d.WindowStyle = 7
         $d.Description = "PuTTY session: " + $_.BaseName; $d.Save()
     }
-} catch { }
+} catch { Log "desktop shortcuts not created: $($_.Exception.Message)" }
 
 # 5. Open the session. The first connection asks to accept the SSH host key: answer Accept.
-if ($Session) { Start-Process -FilePath $exe -ArgumentList @("-load", $Session, "-pw", "cisco") }
-else { Start-Process -FilePath $exe }
+try {
+    if ($Session) { Start-Process -FilePath $exe -ArgumentList @("-load", $Session, "-pw", "cisco") }
+    else { Start-Process -FilePath $exe }
+    Log "putty started (session '$Session')"
+} catch { Fail "PuTTY could not be started: $($_.Exception.Message)`nIf a security product blocks putty.exe from this folder, extract the kit to C:\CGN-Lab and try again." }

@@ -38,6 +38,14 @@ The device sessions prefer the AES-GCM cipher on purpose: the IOS XR routers (PE
 
 If a device session does not open, use the **COLLECTOR** session and run `ssh cisco@<address>` from there: it always works.
 
+## If the kit does not start
+
+`Start-PuTTY.cmd` and the shortcuts keep the window open when something fails and write a log: **`%TEMP%\cgn-lab-start.log`** (paste `%TEMP%` in the Windows Explorer address bar). Send that file, or a screenshot of the message, to the instructor.
+
+- **Message about scripts being disabled, or a security product blocking `putty.exe`:** your laptop has a company policy. Extract the kit to **`C:\CGN-Lab`** (for example `Expand-Archive kit.zip -DestinationPath C:\CGN-Lab`) instead of the Desktop and run `Start-PuTTY.cmd` from there.
+- **The sessions are not in the PuTTY list:** the kit could not write to the registry of your user. Open `putty.exe`, create the session by hand (see *How the devices are reached*) or use the **COLLECTOR** session and `ssh cisco@<address>` from there.
+- User names with spaces, accents or symbols (for example `Juan Pérez`) are handled, but a path without them (`C:\CGN-Lab`) is the safest.
+
 ## Notes
 
 - The lab nodes are rebuilt between days and get new SSH host keys. `Start-PuTTY.cmd` and the shortcuts forget the old keys for you; if you open `putty.exe` by hand and see a "host key changed" warning, accept the new key.
